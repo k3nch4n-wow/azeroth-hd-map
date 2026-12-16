@@ -27,12 +27,26 @@ This repository is the core add-on (code only). The map art comes in separate st
 
   Tiles are `Packs\<style>\<key>_<layer>_<n>.blp`. A pack is only used for a map when its
   tile count matches the game's (`/ahd info` shows it).
+- Language packs: place names are drawn into the map art, so a pack can provide a style in
+  another language. It registers like any style pack, plus:
+
+  ```lua
+  AHD_LANG = AHD_LANG or {}
+  AHD_LANG["HD_FR"] = { base = "hd", locale = "frFR", label = "Français" }
+  ```
+
+  It is then not listed as a style: it draws its base style when the map language
+  (`/ahd` > Map language, or `/ahd lang`; "Auto" = the client's language) is that locale,
+  and the base style fills in zones it doesn't cover.
+- Unexplored art: a pack can also ship each map as it looks before anything is discovered
+  (`<key>_<layer>_u<n>.blp`) and set `AHD_UNEXPLORED["mystyle"] = true`. The hidden fog then
+  shows that art in HD instead of the game's own low-resolution tiles.
 - `tools/` has the Python scripts that build packs from map images
   (`upscale_tiles.py`, `build_all.py`; needs Pillow, numpy and etcpak, and Real-ESRGAN for
   AI upscaling).
 
 ## In game
-`/ahd` opens the settings. `/ahd info [mapID]`, `/ahd fog on | off | hidden | grey | tint`, `/ahd minimap`,
+`/ahd` opens the settings. `/ahd info [mapID]`, `/ahd lang auto | enUS | frFR`, `/ahd fog on | off | hidden | grey | tint`, `/ahd minimap`,
 `/ahd changelog`, `/ahd report`.
 
 ## Contributing

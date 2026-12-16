@@ -223,9 +223,24 @@ local function Build()
     end
     local styleNote = Note("Original = Blizzard's map.  HD = the same map, AI-upscaled 4x.  "
         .. "Other styles fall back to HD in zones they don't cover.", styleButtons[1], -8)
+    -- Map language: only when a language pack is installed (place names are part of the art)
+    local langAnchor = styleNote
+    if #ns.LanguageList() > 0 then
+        local langs = { "auto", "enUS" }
+        local tips = {
+            auto = "Your game's language when a pack for it is installed, English otherwise.",
+            enUS = "The packs' own art, with English place names.",
+        }
+        for _, l in ipairs(ns.LanguageList()) do
+            langs[#langs + 1] = l
+            tips[l] = "Maps with place names in " .. ns.LanguageName(l) .. " where the language pack has them."
+        end
+        local hl = Header("Map language", styleNote, -16)
+        langAnchor = Choice("language", langs, ns.LanguageName, tips, hl, "map", -8)
+    end
     local cbButton = Check("Show the Style button on the map",
         "Left-click the button on the map for the next style, right-click for the previous one.",
-        "showStyleButton", styleNote, "button", -8)
+        "showStyleButton", langAnchor, "button", -8)
     local cbMini = Check("Show the minimap button",
         "Left-click: this page.  Right-click: next style.  Drag it around the minimap.  "
         .. "Also /ahd minimap.",
@@ -239,7 +254,8 @@ local function Build()
         .. "Off: the whole map is revealed, Original style included.",
         "fog", h2, "map", -6)
     local fogStyle = Choice("fogStyle", ns.FOG_STYLES, ns.FogStyleName, {
-        hidden = "Unexplored areas look like Blizzard's own map: no terrain detail until you discover them.",
+        hidden = "Unexplored areas look like Blizzard's own map: no terrain detail until you discover them. "
+            .. "Style packs with unexplored art show it in HD.",
         grey = "Unexplored areas show the map under a grey fog. HD and Fantasy styles only.",
         tint = "Unexplored areas show the map faded and darkened, keeping some colour. HD and Fantasy styles only.",
     }, cbFog, "map", -6, function() return DB().fog end)

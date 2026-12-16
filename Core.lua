@@ -6,6 +6,7 @@ ns.VERSION = "0.7.1"
 
 local defaults = {
     style    = "hd",   -- active style pack (folder in Packs\), "original" = Blizzard art
+    language = "auto", -- map language: "auto" (the client's), "enUS" (the packs' own art) or a locale like "frFR"
     lastStyle = "hd",  -- remembered for /ahd hd toggle
     scale    = 1.0,    -- map window scale
     width    = nil,    -- custom map size (nil = Blizzard default)
@@ -37,10 +38,68 @@ local function print_(msg) print("|cff33ccffAzerothHDMap|r: " .. msg) end
 ---------------------------------------------------------------------------
 local origGetTextures
 
--- Sorted list of styles: "original" first, then every pack in the manifest.
+---------------------------------------------------------------------------
+-- Map language
+-- Place names are drawn into the map art. A language pack is a style pack
+-- that also declares itself in AHD_LANG:
+--   AHD_LANG["HD_FR"] = { base = "hd", locale = "frFR", label = "Français" }
+-- It is not listed as a style of its own: it replaces its base style when the
+-- map language is that locale, and the base style fills in zones it lacks.
+---------------------------------------------------------------------------
+AHD_LANG = AHD_LANG or {}
+AHD_LANG_SUPPORT = 1          -- lets language packs know this core handles AHD_LANG
+
+-- Locales that have at least one language pack installed, sorted.
+local function LanguageList()
+    local seen, list = {}, {}
+    for _, info in pairs(AHD_LANG) do
+        if info.locale and not seen[info.locale] then
+            seen[info.locale] = true
+            list[#list + 1] = info.locale
+        end
+    end
+    table.sort(list)
+    return list
+end
+
+local LANG_NAMES = { enUS = "English", frFR = "Français", deDE = "Deutsch", esES = "Español",
+    esMX = "Español (AL)", itIT = "Italiano", ptBR = "Português", ruRU = "Русский",
+    koKR = "한국어", zhCN = "简体中文", zhTW = "繁體中文" }
+local function LanguageName(locale)
+    if locale == "auto" then
+        local client = GetLocale and GetLocale() or "enUS"
+        return "Auto (" .. (LANG_NAMES[client] or client) .. ")"
+    end
+    for _, info in pairs(AHD_LANG) do
+        if info.locale == locale and info.label then return info.label end
+    end
+    return LANG_NAMES[locale] or locale
+end
+
+-- The locale the maps should be in right now.
+local function MapLanguage()
+    local lang = AzerothHDMapDB and AzerothHDMapDB.language or "auto"
+    if lang == "auto" then lang = GetLocale and GetLocale() or "enUS" end
+    return lang
+end
+
+-- The language pack to draw `style` with, or nil to use the style itself.
+local function LanguageVariant(style)
+    local lang = MapLanguage()
+    for variant, info in pairs(AHD_LANG) do
+        if info.base == style and info.locale == lang and AHD_MANIFEST and AHD_MANIFEST[variant] then
+            return variant
+        end
+    end
+end
+
+-- Sorted list of styles: "original" first, then every pack in the manifest
+-- (language packs are not styles of their own, see above).
 local function StyleList()
     local list = {}
-    for name in pairs(AHD_MANIFEST or {}) do list[#list + 1] = name end
+    for name in pairs(AHD_MANIFEST or {}) do
+        if not AHD_LANG[name] then list[#list + 1] = name end
+    end
     table.sort(list, function(a, b)
         if a == "hd" then return true elseif b == "hd" then return false end
         return a < b
@@ -103,15 +162,23 @@ local function PackCount(style, mapID, layerIndex)
     if m and m[layerIndex] then return m[layerIndex], key end
 end
 
--- Which pack draws this map layer right now? Returns a function i -> tile path, or nil.
--- Falls back to the plain HD pack when the chosen style has no art for this zone.
+-- Which pack draws this map layer right now? Returns a function i -> tile path, the tile
+-- count, and (if the pack has them) a function i -> "unexplored" tile path: the pack's
+-- version of the map before any sub-zone is discovered, used by the hidden fog.
+-- Packs announce those with AHD_UNEXPLORED[style] = true; tiles are <key>_<layer>_u<n>.
+-- Tries the chosen style in the map language, the style itself, then plain HD (in the
+-- map language, then as is) when the chosen style has no art for this zone.
 local function ResolvePack(mapID, layerIndex)
     local style = AzerothHDMapDB.style
     if style == "original" or not mapID or not origGetTextures then return end
-    local count, key = PackCount(style, mapID, layerIndex)
-    if not count and style ~= "hd" then
-        style = "hd"
-        count, key = PackCount(style, mapID, layerIndex)
+    local count, key
+    local tries = { LanguageVariant(style) or false, style }
+    if style ~= "hd" then tries[3] = LanguageVariant("hd") or false; tries[4] = "hd" end
+    for _, s in ipairs(tries) do
+        if s then
+            count, key = PackCount(s, mapID, layerIndex)
+            if count then style = s; break end
+        end
     end
     if not count then return end
     local orig = origGetTextures(mapID, layerIndex)
@@ -121,7 +188,9 @@ local function ResolvePack(mapID, layerIndex)
     local root = (AHD_PACK_ROOT and AHD_PACK_ROOT[style]) or PACK_PATH
     local base = root .. style .. "\\" .. key .. "_" .. layerIndex .. "_"
     local ext = "." .. (AHD_EXT and AHD_EXT[style] or "tga")
-    return function(i) return base .. i .. ext end, count
+    local unexplored = AHD_UNEXPLORED and AHD_UNEXPLORED[style]
+        and function(i) return base .. "u" .. i .. ext end or nil
+    return function(i) return base .. i .. ext end, count, unexplored
 end
 
 local FogHidesBase   -- (mapID) -> true: keep Blizzard's base tiles (set in the fog section)
@@ -130,9 +199,14 @@ local function InstallTileHook()
     if origGetTextures or not C_Map or not C_Map.GetMapArtLayerTextures then return end
     origGetTextures = C_Map.GetMapArtLayerTextures
     C_Map.GetMapArtLayerTextures = function(mapID, layerIndex)
-        local path, count = ResolvePack(mapID, layerIndex)
-        if not path or (FogHidesBase and FogHidesBase(mapID)) then
-            return origGetTextures(mapID, layerIndex)
+        local path, count, unexplored = ResolvePack(mapID, layerIndex)
+        if not path then return origGetTextures(mapID, layerIndex) end
+        if FogHidesBase and FogHidesBase(mapID) then
+            -- hidden fog: the pack's own unexplored art if it has some (same detail as the
+            -- explored areas painted on top), else the game's tiles. OpenMap draws the game's
+            -- overlays itself, so it always gets the game's tiles.
+            if not unexplored or ns.openMap then return origGetTextures(mapID, layerIndex) end
+            path = unexplored
         end
         local out = {}
         for i = 1, count do out[i] = path(i) end
@@ -606,6 +680,13 @@ local function SetStyle(style)
     if ns.OnSettingsChanged then ns.OnSettingsChanged() end
 end
 
+local function SetLanguage(lang)
+    AzerothHDMapDB.language = lang
+    RefreshMap(true)
+    if ns.openMap and ns.AskReload then ns.AskReload() end
+    if ns.OnSettingsChanged then ns.OnSettingsChanged() end
+end
+
 local function CycleStyle(step)
     local list, cur = StyleList(), 1
     for i, s in ipairs(list) do if s == AzerothHDMapDB.style then cur = i end end
@@ -632,6 +713,10 @@ local function CreateStyleButton(f)
             local mark = (s == AzerothHDMapDB.style) and "|cff33ff33> |r" or "   "
             GameTooltip:AddLine(mark .. PrettyName(s) .. (have and "" or " |cff888888(not for this zone)|r"),
                                 1, 1, 1)
+        end
+        if #LanguageList() > 0 then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Map language: " .. LanguageName(AzerothHDMapDB.language), 0.9, 0.9, 0.6)
         end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Left-click: next   Right-click: previous", 0.6, 0.8, 1)
@@ -820,6 +905,7 @@ ns.FOG_STYLES = { "hidden", "grey", "tint" }
 local FOG_NAMES = { hidden = "Hidden (like Blizzard's map)", grey = "Grey fog", tint = "Coloured fog" }
 function ns.FogStyleName(s) return FOG_NAMES[s] or tostring(s) end
 ns.SetStyle = SetStyle
+ns.SetLanguage, ns.LanguageList, ns.LanguageName = SetLanguage, LanguageList, LanguageName
 ns.print = print_
 function ns.Apply(what)            -- re-apply after a setting changed
     if what == "window" then ApplyWindow()
@@ -904,6 +990,18 @@ SlashCmdList.AZEROTHHDMAP = function(msg)
         local names = {}
         for _, s in ipairs(list) do names[#names + 1] = (s == db.style and "*" or "") .. s end
         print_("styles: " .. table.concat(names, ", ") .. "   (/ahd style <name>)")
+    elseif cmd == "lang" or cmd == "language" then
+        local want = arg ~= "" and arg or nil
+        local valid = { auto = "auto", enus = "enUS" }
+        for _, l in ipairs(LanguageList()) do valid[l:lower()] = l end
+        if want and valid[want:lower()] then
+            SetLanguage(valid[want:lower()])
+            print_("map language: " .. LanguageName(db.language))
+        else
+            local names = { "auto", "enUS" }
+            for _, l in ipairs(LanguageList()) do names[#names + 1] = l end
+            print_("map language: " .. LanguageName(db.language) .. "   (/ahd lang " .. table.concat(names, "|") .. ")")
+        end
     elseif cmd == "scale" then
         local s = tonumber(arg)
         if s then db.scale = math.min(2, math.max(0.5, s)); ApplyWindow() end
@@ -961,6 +1059,6 @@ SlashCmdList.AZEROTHHDMAP = function(msg)
                         cols, rows, cols * rows, #tex, #have > 0 and table.concat(have, ", ") or "none"))
         end
     else
-        print_("/ahd (options) | style [name] | hd | scale <0.5-2> | size <w> <h> | zoom <1-8> | fog [on|off|hidden|grey|tint] | minimap | crisp | status | info [mapID] | report | changelog   (Ctrl+mouse wheel on map = zoom window)")
+        print_("/ahd (options) | style [name] | lang [locale] | hd | scale <0.5-2> | size <w> <h> | zoom <1-8> | fog [on|off|hidden|grey|tint] | minimap | crisp | status | info [mapID] | report | changelog   (Ctrl+mouse wheel on map = zoom window)")
     end
 end
