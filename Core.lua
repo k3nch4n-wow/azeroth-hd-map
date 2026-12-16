@@ -2,7 +2,7 @@ local ADDON, ns = ...   -- ns is shared with Options.lua
 local PACK_PATH = "Interface\\AddOns\\AzerothHDMap\\Packs\\"
 -- The version, in code: the game reads the .toc only when it starts, so after an update and a
 -- /reload GetAddOnMetadata still says the old one. Kept equal to the .toc by tools/make_release.py.
-ns.VERSION = "0.7.1"
+ns.VERSION = "0.7.2"
 
 local defaults = {
     style    = "hd",   -- active style pack (folder in Packs\), "original" = Blizzard art

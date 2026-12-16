@@ -3,6 +3,11 @@
 local ADDON, ns = ...
 
 local CHANGELOG = {
+    { version = "0.7.2", items = {
+        "Using OpenMap? Set OpenMap's Colour matching to 95% (anything under 100%). At 100% OpenMap draws "
+            .. "its own copy of Blizzard's zone art at middle zoom levels, so the style showed only in patches. "
+            .. "The settings page now says so in its OpenMap section.",
+    } },
     { version = "0.7.1", items = {
         "Continent and world maps: Kalimdor, Eastern Kingdoms and the Azeroth world map now have HD and "
             .. "Fantasy art too, matching the game's current coastlines. Update the HD and Fantasy style "

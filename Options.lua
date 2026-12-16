@@ -287,8 +287,11 @@ local function Build()
     local slOM = Slider("Fantasy opacity, zoomed in", "openMapFade", 0.2, 1, 0.05, "%.2f", h5, "openmap", -10)
     local omNote = Note("With OpenMap, redrawn styles fade as you zoom in so its minimap detail reads "
         .. "cleanly. 1.00 = no fade.  HD never fades.", slOM, -2)
+    local omTip = Note("|cffff4040Important:|r |cffffd100set OpenMap's |cffffffffColour matching|r|cffffd100 to "
+        .. "|cffffffff95%|r|cffffd100 (anything under 100%). At 100% OpenMap draws its own copy of Blizzard's zone art "
+        .. "at middle zoom levels, so this style shows only in patches until you zoom in close.|r", omNote, -8)
     -- Help --------------------------------------------------------------------------
-    local h6 = Header("Help", omNote, -18)
+    local h6 = Header("Help", omTip, -18)
     local cbLog = Check("Keep a diagnostic log",
         "Remembers which maps you opened, whether style art was found for them, and errors from this addon "
         .. "(last 5 sessions). Nothing about your character, and it never leaves your computer: it is only "
