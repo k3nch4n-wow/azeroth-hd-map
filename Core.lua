@@ -709,7 +709,8 @@ local function CreateStyleButton(f)
         GameTooltip:AddLine("Azeroth HD Map styles")
         local mapID = f.GetMapID and f:GetMapID()
         for _, s in ipairs(StyleList()) do
-            local have = s == "original" or (mapID and PackCount(s, mapID, 1))
+            local have = s == "original" or (mapID and (PackCount(s, mapID, 1)
+                or (LanguageVariant(s) and PackCount(LanguageVariant(s), mapID, 1))))
             local mark = (s == AzerothHDMapDB.style) and "|cff33ff33> |r" or "   "
             GameTooltip:AddLine(mark .. PrettyName(s) .. (have and "" or " |cff888888(not for this zone)|r"),
                                 1, 1, 1)
