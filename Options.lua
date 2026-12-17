@@ -107,19 +107,26 @@ local function Slider(label, key, minV, maxV, step, fmt, anchor, apply, y, enabl
 end
 
 -- A row of buttons, one per value; the chosen one is marked. Greyed out unless enabledIf().
+-- `apply` is an ns.Apply() target, or a function(value) that saves and applies the value itself.
+-- Buttons wrap to a new row every 3, so they stay on the page.
 local function Choice(key, values, nameOf, tip, anchor, apply, y, enabledIf)
+    local PER_ROW = 3
     local box = CreateFrame("Frame", nil, content)
-    box:SetSize(560, 24)
+    box:SetSize(560, math.ceil(#values / PER_ROW) * 30 - 6)
     box:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 2, y or -8)
-    local buttons, prev = {}, nil
-    for _, v in ipairs(values) do
+    local buttons = {}
+    for i, v in ipairs(values) do
         local b = CreateFrame("Button", nil, box, "UIPanelButtonTemplate")
         b:SetSize(180, 24)
-        if prev then b:SetPoint("LEFT", prev, "RIGHT", 6, 0) else b:SetPoint("TOPLEFT") end
+        b:SetPoint("TOPLEFT", ((i - 1) % PER_ROW) * 186, -math.floor((i - 1) / PER_ROW) * 30)
         b.value = v
         b:SetScript("OnClick", function()
-            DB()[key] = v
-            ns.Apply(apply)
+            if type(apply) == "function" then
+                apply(v)
+            else
+                DB()[key] = v
+                ns.Apply(apply)
+            end
             for _, w in ipairs(widgets) do w:Refresh() end
         end)
         b:SetScript("OnEnter", function(self)
@@ -130,7 +137,6 @@ local function Choice(key, values, nameOf, tip, anchor, apply, y, enabledIf)
         end)
         b:SetScript("OnLeave", GameTooltip_Hide)
         buttons[#buttons + 1] = b
-        prev = b
     end
     function box:Refresh()
         local on = not enabledIf or enabledIf()
@@ -236,7 +242,8 @@ local function Build()
             tips[l] = "Maps with place names in " .. ns.LanguageName(l) .. " where the language pack has them."
         end
         local hl = Header("Map language", styleNote, -16)
-        langAnchor = Choice("language", langs, ns.LanguageName, tips, hl, "map", -8)
+        -- through ns.SetLanguage, like /ahd lang: it also asks for a reload with OpenMap
+        langAnchor = Choice("language", langs, ns.LanguageName, tips, hl, ns.SetLanguage, -8)
     end
     local cbButton = Check("Show the Style button on the map",
         "Left-click the button on the map for the next style, right-click for the previous one.",
