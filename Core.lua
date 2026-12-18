@@ -97,21 +97,29 @@ local function MigrateLanguageStyle()
 end
 
 -- The language pack to draw `style` with, or nil to use the style itself.
+-- A language pack can be installed without its base style (only French maps, say): then it is
+-- used whatever the map language, since there is nothing else to draw that style with.
 local function LanguageVariant(style)
     local lang = MapLanguage()
+    local any
     for variant, info in pairs(AHD_LANG) do
-        if info.base == style and info.locale == lang and AHD_MANIFEST and AHD_MANIFEST[variant] then
-            return variant
+        if info.base == style and AHD_MANIFEST and AHD_MANIFEST[variant] then
+            if info.locale == lang then return variant end
+            if not any or variant < any then any = variant end
         end
     end
+    if not (AHD_MANIFEST and AHD_MANIFEST[style]) then return any end
 end
 
 -- Sorted list of styles: "original" first, then every pack in the manifest
 -- (language packs are not styles of their own, see above).
 local function StyleList()
     local list = {}
+    local seen = {}
     for name in pairs(AHD_MANIFEST or {}) do
-        if not AHD_LANG[name] then list[#list + 1] = name end
+        -- a language pack stands for its base style, which may not be installed itself
+        local style = AHD_LANG[name] and AHD_LANG[name].base or name
+        if not seen[style] then seen[style] = true; list[#list + 1] = style end
     end
     table.sort(list, function(a, b)
         if a == "hd" then return true elseif b == "hd" then return false end
