@@ -543,6 +543,182 @@ local function HookOnce(obj, method, fn)
     end
 end
 
+-- Hover highlight. Blizzard lights up the area under the cursor by adding its own overlay
+-- art on top (MapHighlightPinTemplate, alphaMode ADD). On a styled map that shows the
+-- original map, labels included, through ours. Draw the same highlight with our art instead:
+-- the overlay file is only used as a mask for its shape.
+local function PaintHighlight(pin)
+    local tex = pin.HighlightTexture
+    if not tex then return end
+    pin.AHDHi = pin.AHDHi or {}
+    for _, t in ipairs(pin.AHDHi) do t:Hide() end
+    local f = WorldMapFrame
+    local mapID = f and f:GetMapID()
+    local layerIndex = f and CurrentLayer(f)
+    local path = mapID and ResolvePack(mapID, layerIndex)
+    local file = tex:IsShown() and tex:GetTexture()
+    -- Continents and the world map highlight a zone with a plain glow image (no art, no alpha):
+    -- Blizzard's own is right there, and it couldn't be used as a mask anyway.
+    local mi = mapID and C_Map.GetMapInfo(mapID)
+    local zone = mi and mi.mapType and mi.mapType >= 3
+    local atlas = tex.GetAtlas and tex:GetAtlas()
+    if not path or not file or not zone or (atlas and atlas ~= "") then
+        tex:SetAlpha(1)                                  -- not styled (or an atlas): Blizzard's own
+        return
+    end
+    tex:SetAlpha(0)
+    local info = C_Map.GetMapArtLayers(mapID)
+    info = info and info[layerIndex]
+    local _, _, _, ox, oy = tex:GetPoint(1)
+    local _, _, _, _, urx, _, _, lry = tex:GetTexCoord()
+    local w, h = tex:GetWidth(), tex:GetHeight()
+    local pw, ph = pin:GetWidth(), pin:GetHeight()
+    if not info or not ox or not urx or urx <= 0 or lry <= 0 or w <= 0 or h <= 0 or pw <= 0 or ph <= 0 then return end
+    local TW, TH = info.tileWidth, info.tileHeight
+    local cols = math.ceil(info.layerWidth / TW)
+    local sx, sy = info.layerWidth / pw, info.layerHeight / ph   -- pin units -> art pixels
+    local mask = pin.AHDHiMask
+    if not mask then mask = pin:CreateMaskTexture(); mask.AHDOwn = true; pin.AHDHiMask = mask end
+    mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    mask:ClearAllPoints()
+    mask:SetPoint("TOPLEFT", pin, "TOPLEFT", ox, oy)
+    mask:SetSize(w / urx, h / lry)
+    mask:Show()
+    local x0, y0 = ox * sx, -oy * sy
+    local x1, y1 = x0 + w * sx, y0 + h * sy
+    local n = 0
+    for r = math.floor(y0 / TH), math.floor((y1 - 0.001) / TH) do
+        for c = math.floor(x0 / TW), math.floor((x1 - 0.001) / TW) do
+            local tx0, ty0 = math.max(x0, c * TW), math.max(y0, r * TH)
+            local tx1, ty1 = math.min(x1, (c + 1) * TW), math.min(y1, (r + 1) * TH)
+            if tx1 > tx0 and ty1 > ty0 and c < cols and r >= 0 and c >= 0 then
+                n = n + 1
+                local t = pin.AHDHi[n]
+                if not t then
+                    t = pin:CreateTexture(nil, "ARTWORK", nil, 7)
+                    t.AHDOwn = true
+                    t:SetBlendMode("ADD")
+                    t:AddMaskTexture(mask)
+                    pin.AHDHi[n] = t
+                end
+                t:SetTexture(path(r * cols + c + 1))
+                t:SetTexCoord((tx0 - c * TW) / TW, (tx1 - c * TW) / TW,
+                              (ty0 - r * TH) / TH, (ty1 - r * TH) / TH)
+                t:ClearAllPoints()
+                t:SetPoint("TOPLEFT", pin, "TOPLEFT", tx0 / sx, -ty0 / sy)
+                t:SetSize((tx1 - tx0) / sx, (ty1 - ty0) / sy)
+                t:Show()
+            end
+        end
+    end
+end
+
+-- Some sub-zones are only drawn while the cursor is over them (isShownByMouseOver): the
+-- exploration pin's OnUpdate shows Blizzard's texture for the hovered one, which shows the old
+-- art (labels included) through ours. Our art already covers the area: keep them hidden.
+local function HideMouseOverOverlays(pin)
+    if not pin.AHDArt then return end                 -- PaintOverlays never ran: not styled
+    for _, tex in ipairs(OverlayTextures(pin)) do
+        if tex.AHDHidden and tex:IsShown() then tex:Hide() end
+    end
+end
+
+-- Spoken Places' "Area Highlight" lights the hovered area by adding Blizzard's overlay file on
+-- top of the map, which shows the old art (labels included) through ours. On a styled map, turn
+-- each of its tiles into a plain glow cut to the file's shape, the way it does on OpenMap's map,
+-- with its own edge mask so the overlay's rectangle doesn't show. Its frame is a child of the
+-- canvas: tiles are ADD textures that carry a .mask; it calls SetShown after each repaint.
+local SPOKEN_EDGE = [[Interface\AddOns\Spoken_Places\Textures\Art\HighlightEdge]]
+local SPOKEN_GLOW = { 1, 0.82, 0.25 }
+
+local function SpokenTiles(frame)
+    local tiles = {}
+    for _, r in ipairs({ frame:GetRegions() }) do
+        if r.mask and r.GetBlendMode and r:GetBlendMode() == "ADD" then tiles[#tiles + 1] = r end
+    end
+    return tiles
+end
+
+local function FixSpokenGlow(frame, shown)
+    if not shown then return end
+    local f = WorldMapFrame
+    local mapID = f and f:GetMapID()
+    local styled = mapID and ResolvePack(mapID, CurrentLayer(f)) and true
+    local edge = frame.AHDEdge
+    local x0, y0, x1, y1
+    for _, t in ipairs(SpokenTiles(frame)) do
+        local file = t:GetTexture()
+        local fresh = type(file) == "number" and file > 0 and not t.masked   -- Spoken just painted it
+        if fresh then t.AHDFile = nil end
+        if styled and t:IsShown() and (fresh or t.AHDFile) then
+            if fresh then
+                local _, _, _, _, right, _, _, bottom = t:GetTexCoord()
+                t.AHDFile, t.AHDRight, t.AHDBottom = file, right, bottom
+                t:SetColorTexture(SPOKEN_GLOW[1], SPOKEN_GLOW[2], SPOKEN_GLOW[3], 1)
+                t.mask:SetTexture(file, "CLAMP", "CLAMP", "TRILINEAR")
+                t.mask:SetTexCoord(0, right, 0, bottom)
+                if not edge then
+                    edge = frame:CreateMaskTexture()
+                    edge:SetTexture(SPOKEN_EDGE, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+                    frame.AHDEdge = edge
+                end
+                if not t.AHDMasked then
+                    t:AddMaskTexture(t.mask); t:AddMaskTexture(edge); t.AHDMasked = true
+                end
+            end
+            local _, _, _, ox, oy = t:GetPoint(1)
+            if ox then
+                local w, h = t:GetWidth(), t:GetHeight()
+                x0, y0 = math.min(x0 or ox, ox), math.min(y0 or -oy, -oy)
+                x1, y1 = math.max(x1 or ox + w, ox + w), math.max(y1 or -oy + h, -oy + h)
+            end
+        elseif t.AHDFile or t.AHDMasked then              -- not styled (any more): Spoken's own look
+            if t.AHDMasked then
+                t:RemoveMaskTexture(t.mask); if edge then t:RemoveMaskTexture(edge) end
+                t.AHDMasked = nil
+            end
+            if t.AHDFile then
+                t:SetTexture(t.AHDFile, nil, nil, "TRILINEAR")
+                t:SetTexCoord(0, t.AHDRight, 0, t.AHDBottom)
+                t.AHDFile = nil
+            end
+        end
+    end
+    if edge and x0 then                                   -- the whole overlay, for the edge fade
+        edge:ClearAllPoints()
+        edge:SetPoint("TOPLEFT", frame, "TOPLEFT", x0, -y0)
+        edge:SetSize(x1 - x0, y1 - y0)
+    end
+end
+
+local function HookSpokenGlow(f)
+    local canvas = f and f.GetCanvas and f:GetCanvas()
+    if not canvas or not (C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded)("Spoken_Places") then return end
+    for _, c in ipairs({ canvas:GetChildren() }) do
+        -- Spoken's frame is a plain frame (not a pin) with no tiles until it first lights:
+        -- hook every plain child; FixSpokenGlow only ever touches ADD textures with a .mask.
+        if not c.AHDSpoken and not c.AHDOwn and not c.pinTemplate and not c:IsMouseEnabled() then
+            do
+                c.AHDSpoken = true
+                hooksecurefunc(c, "SetShown", FixSpokenGlow)
+                hooksecurefunc(c, "Show", function(self) FixSpokenGlow(self, true) end)
+                FixSpokenGlow(c, c:IsShown())
+            end
+        end
+    end
+end
+ns.HookSpokenGlow = HookSpokenGlow
+
+local function HighlightPins(f)
+    local pins = {}
+    for template, pool in pairs(f.pinPools or {}) do
+        if type(template) == "string" and template:find("Highlight") and pool.EnumerateActive then
+            for pin in pool:EnumerateActive() do pins[#pins + 1] = pin end
+        end
+    end
+    return pins
+end
+
 local function ExplorationPins(f)
     local pins = {}
     for template, pool in pairs(f.pinPools or {}) do
@@ -578,8 +754,14 @@ local function RefreshMap(rebuild)
     end
     ApplyBaseLook()
     ApplyCrisp()
+    for _, pin in ipairs(HighlightPins(f)) do
+        HookOnce(pin, "Refresh", PaintHighlight)
+        PaintHighlight(pin)
+    end
+    HookSpokenGlow(f)
     for _, pin in ipairs(ExplorationPins(f)) do
         HookOnce(pin, "RefreshOverlays", PaintOverlays)
+        HookOnce(pin, "RefreshMouseOverOverlays", HideMouseOverOverlays)
         if rebuild and pin.RefreshOverlays then
             pin:RefreshOverlays(true)        -- our hook repaints right after
         else
@@ -902,6 +1084,8 @@ local function HookMap()
     progress = CreateProgressLabel(f)
     -- Hook the mixins too, so pins/layers created later are covered from their first draw.
     if MapExplorationPinMixin then HookOnce(MapExplorationPinMixin, "RefreshOverlays", PaintOverlays) end
+    if MapHighlightPinMixin then HookOnce(MapHighlightPinMixin, "Refresh", PaintHighlight) end
+    if MapExplorationPinMixin then HookOnce(MapExplorationPinMixin, "RefreshMouseOverOverlays", HideMouseOverOverlays) end
     if MapCanvasDetailLayerMixin then HookOnce(MapCanvasDetailLayerMixin, "RefreshDetailTiles", ApplyBaseLook) end
     f:HookScript("OnShow", function()
         ApplyWindow(); RefreshSoon(); styleButton:Update()
